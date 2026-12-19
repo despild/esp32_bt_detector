@@ -1,5 +1,6 @@
 param(
     [switch]$Upload,
+    [ValidateSet('esp32c3', 'esp32')][string]$Board = 'esp32c3',
     [string]$Port,
     [string]$Cli,
     [string]$Config
@@ -17,7 +18,12 @@ if (!$Cli) {
         if (!$Config) { $Config = "$local/arduino-cli.yaml" }
     } else { throw 'Install Arduino CLI or provide -Cli and -Config.' }
 }
-$options = @('--fqbn', 'esp32:esp32:esp32c3:CDCOnBoot=cdc,FlashSize=4M,PartitionScheme=default,FlashMode=dio,FlashFreq=40')
+$fqbn = 'esp32:esp32:esp32c3:CDCOnBoot=cdc,FlashSize=4M,PartitionScheme=default,FlashMode=dio,FlashFreq=40'
+if ($Board -eq 'esp32') {
+    $work = Join-Path $work 'esp32'
+    $fqbn = 'esp32:esp32:esp32:FlashSize=4M,PartitionScheme=huge_app,FlashMode=dio,FlashFreq=40'
+}
+$options = @('--fqbn', $fqbn)
 if ($Config) { $options += @('--config-file', $Config) }
 $sketch = Join-Path $work 'BtDetector'
 New-Item -ItemType Directory -Force $sketch, "$work/tmp" | Out-Null

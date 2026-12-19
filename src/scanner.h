@@ -3,7 +3,7 @@
 #include "detector.h"
 
 namespace scanner {
-enum class State { Starting, Scanning, Stopping, ResultsReady, Error };
+enum class State { Starting, Scanning, Stopping, Classic, ResultsReady, Error };
 
 void begin();
 void poll();

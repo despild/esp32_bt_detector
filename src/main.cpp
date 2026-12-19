@@ -10,6 +10,8 @@ BootButton button;
 bool displayReady;
 unsigned page;
 uint32_t lastProbe;
+uint32_t summarySince;
+constexpr uint32_t kSummaryMs = 3000;
 
 bool initDisplay() {
   lastProbe = millis();
@@ -39,7 +41,7 @@ void center(int y, const char* text) {
 
 void drawList(const Results& results) {
   char line[20];
-  snprintf(line, sizeof(line), "BLE %u/%u", page, results.pages());
+  snprintf(line, sizeof(line), "BT %u/%u", page, results.pages());
   oled.setFont(u8g2_font_5x7_tr);
   oled.drawStr(0, 6, line);
   oled.drawStr(57, 6, "dBm");
@@ -52,29 +54,75 @@ void drawList(const Results& results) {
     device.addressText(address);
     const int y = 15 + 16 * row;
     oled.setFont(u8g2_font_5x7_tr);
-    oled.drawStr(0, y, label);
-    for (unsigned bar = 0; bar < 4; ++bar) {
+    if (device.isNew) {
+      oled.drawBox(0, y - 6, 7, 7);
+      oled.setDrawColor(0);
+      oled.drawHLine(1, y - 3, 5);
+      oled.drawVLine(3, y - 5, 5);
+      oled.setDrawColor(1);
+      label[9] = '\0';
+    }
+    oled.drawStr(device.isNew ? 9 : 0, y, label);
+    if (device.classic) oled.drawStr(61, y, "BT");
+    for (unsigned bar = 0; !device.classic && bar < 4; ++bar) {
       const int height = bar < device.bars() ? 2 + bar : 1;
       oled.drawBox(58 + 4 * bar, y - height, 2, height);
     }
     oled.setFont(u8g2_font_4x6_tr);
     oled.drawStr(0, y + 7, address);
-    snprintf(line, sizeof(line), "%d", device.rssi);
+    if (device.rssi == kNoRssi) snprintf(line, sizeof(line), "--");
+    else snprintf(line, sizeof(line), "%d", device.rssi);
     oled.setFont(u8g2_font_5x7_tr);
     oled.drawStr(72 - oled.getStrWidth(line), y + 7, line);
   }
 }
 
-void printList() {
+void printList(bool details) {
   if (scanner::state() != State::ResultsReady) return;
   const Results& r = scanner::results();
   for (unsigned i = 0; i < r.count; ++i) {
     const Device& d = r.devices[i];
-    char address[13];
-    d.addressText(address);
-    Serial.printf("%s %d dBm\n", address, d.rssi);
+    if (details) {
+      Serial.printf("#%u rssi=%d reports=%u ext=%u company=%04X appearance=%04X new=%u type=%s classic=%u\n",
+                    i + 1, d.rssi, d.reports, unsigned(d.extended), d.company,
+                    d.appearance, unsigned(d.isNew), typeLabel(d.type()).code, unsigned(d.classic));
+    } else {
+      char address[13];
+      d.addressText(address);
+      if (d.rssi == kNoRssi) Serial.printf("%s -- dBm\n", address);
+      else Serial.printf("%s %d dBm\n", address, d.rssi);
+    }
   }
   Serial.println("END");
+}
+
+void drawSummary(const Results& results) {
+  const Summary summary(results);
+  const unsigned group = ((millis() - summarySince) / kSummaryMs) % summary.pages();
+  char text[24];
+  oled.setFont(u8g2_font_5x7_tr);
+  oled.drawBox(0, 0, 36, 8);
+  oled.setDrawColor(0);
+  snprintf(text, sizeof(text), results.overflow ? "ALL%u+" : "ALL%4u", results.count);
+  oled.drawStr(1, 7, text);
+  oled.setDrawColor(1);
+  snprintf(text, sizeof(text), "GLS%4u", summary.counts[unsigned(DeviceType::Glasses)]);
+  oled.drawStr(37, 7, text);
+  for (unsigned cell = 0; cell < Summary::perPage; ++cell) {
+    const unsigned i = group * Summary::perPage + cell;
+    if (i >= summary.visibleCount) break;
+    const DeviceType type = summary.visible[i];
+    snprintf(text, sizeof(text), "%-3s%4u", typeLabel(type).code,
+             summary.counts[unsigned(type)]);
+    oled.drawStr(1 + (cell % 2) * 36, 15 + (cell / 2) * 8, text);
+  }
+  oled.setFont(u8g2_font_4x6_tr);
+  if (results.compared) {
+    snprintf(text, sizeof(text), "+%u NEW -%u MISS", results.added, results.missing);
+    center(39, text);
+  } else {
+    center(39, results.count ? "TAP: LIST" : "HOLD: RESCAN");
+  }
 }
 
 // Render the actual 72x40 SSD1306 page buffer for serial diagnostics.
@@ -96,26 +144,23 @@ void render() {
   oled.clearBuffer();
   oled.setFont(u8g2_font_5x7_tr);
   if (state == State::Error) {
-    center(15, "BLE ERROR");
+    center(15, "BT ERROR");
     center(31, "HOLD: RETRY");
-  } else if (state == State::ResultsReady && page) {
-    drawList(results);
+  } else if (state == State::ResultsReady) {
+    if (page) drawList(results);
+    else drawSummary(results);
   } else {
-    const bool ready = state == State::ResultsReady;
-    center(6, ready ? "BLE DEVICES" : "SCANNING");
+    const bool classic = state == State::Classic;
+    center(6, classic ? "BT CLASSIC" : "BLE SCANNING");
     char total[12];
     snprintf(total, sizeof(total), "%u%s", results.count, results.overflow ? "+" : "");
     oled.setFont(u8g2_font_helvB18_tn);
     center(29, total);
-    if (ready) {
-      oled.setFont(u8g2_font_4x6_tr);
-      center(39, results.count ? "TAP: LIST" : "HOLD: RESCAN");
-    } else {
-      const uint32_t ms = state == State::Stopping ? kScanMs :
-                          state == State::Scanning ? scanner::elapsed() : 0;
-      oled.drawFrame(1, 34, 70, 6);
-      oled.drawBox(3, 36, 66 * std::min(ms, kScanMs) / kScanMs, 2);
-    }
+    const uint32_t duration = classic ? kClassicMs : kScanMs;
+    const uint32_t ms = state == State::Stopping ? kScanMs :
+                        state == State::Starting ? 0 : scanner::elapsed();
+    oled.drawFrame(1, 34, 70, 6);
+    oled.drawBox(3, 36, 66 * std::min(ms, duration) / duration, 2);
   }
   oled.sendBuffer();
 }
@@ -125,8 +170,12 @@ void printStatus() {
   const State state = scanner::state();
   const char* status = state == State::ResultsReady ? "ready" :
                        state == State::Error ? "error" : "scanning";
-  Serial.printf("BLE state=%s count=%u%s page=%u/%u oled=%s\n", status, r.count,
-                r.overflow ? "+" : "", page, r.pages(), displayReady ? "OK" : "MISSING");
+  const Summary summary(r);
+  Serial.printf("BLE state=%s count=%u%s page=%u/%u oled=%s added=%d missing=%d classic=%u glasses=%u\n",
+                status, r.count, r.overflow ? "+" : "", page, r.pages(),
+                displayReady ? "OK" : "MISSING", r.compared ? int(r.added) : -1,
+                r.compared ? int(r.missing) : -1, summary.classic,
+                summary.counts[unsigned(DeviceType::Glasses)]);
 }
 }  // namespace
 
@@ -148,7 +197,7 @@ void loop() {
   if (Serial.available()) {
     const int command = Serial.read();
     if (command == '?') printStatus();
-    if (command == 'l') printList();
+    if (command == 'l' || command == 'i') printList(command == 'i');
     if (command == 'v') printScreen();
     if (command == 'n') action = Action::Next;
     if (command == 'r') action = Action::Rescan;
@@ -167,9 +216,13 @@ void loop() {
     refresh = true;
   }
   const State state = scanner::state();
+  if (!page && (refresh || state != previous)) summarySince = now;
+  const bool rotate = state == State::ResultsReady && !page &&
+      now - lastFrame >= kSummaryMs && Summary(scanner::results()).pages() > 1;
   if (state != previous || refresh) printStatus();
-  if (displayReady && (refresh || state != previous ||
-                       (state == State::Scanning && now - lastFrame >= 150))) {
+  if (displayReady && (refresh || state != previous || rotate ||
+                       ((state == State::Scanning || state == State::Classic) &&
+                        now - lastFrame >= 150))) {
     render();
     lastFrame = now;
   }
