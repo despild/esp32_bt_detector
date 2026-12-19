@@ -1,3 +1,4 @@
+#if !defined(BTD_DISPLAY)
 #include <Arduino.h>
 #include <esp32-hal-bt.h>
 #include <esp_bt_main.h>
@@ -161,12 +162,22 @@ void start() {
 void finish() {
   found.sortBySignal();
   history.finish(found);
+#ifdef BTD_DETECTOR
+  // On the C3, an idle BLE controller can still reserve radio time and
+  // prevent a disconnected Wi-Fi station from receiving ESP-NOW requests.
+  if (esp_bluedroid_disable() != ESP_OK || esp_bluedroid_deinit() != ESP_OK ||
+      !btStop()) {
+    change(State::Error);
+    return;
+  }
+#endif
   change(State::ResultsReady);
 }
 }  // namespace
 
 void begin() {
-  events = xQueueCreate(64, sizeof(Event));
+  if (!events) events = xQueueCreate(64, sizeof(Event));
+  else xQueueReset(events);
   if (!events || !btStart() || esp_bluedroid_init() != ESP_OK ||
       esp_bluedroid_enable() != ESP_OK ||
       esp_ble_gap_register_callback(onGap) != ESP_OK) {
@@ -257,7 +268,12 @@ void poll() {
 
 void rescan() {
   if (phase == State::ResultsReady) {
+#ifdef BTD_DETECTOR
+    found.clear();
+    begin();
+#else
     start();
+#endif
   } else if (phase == State::Scanning) {
     found.clear();
     change(State::Scanning);
@@ -277,3 +293,4 @@ State state() { return phase; }
 uint32_t elapsed() { return millis() - since; }
 const Results& results() { return found; }
 }  // namespace scanner
+#endif

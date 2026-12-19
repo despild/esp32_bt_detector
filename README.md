@@ -2,6 +2,24 @@
 
 보드에서 직접 수신한 신호로 주변 기기의 주소와 종류를 집계합니다. 전원만 있으면 동작하며 PC, 휴대폰 앱, 페어링이 필요 없습니다. 스마트글래스 탐지 실험을 위해 안경류는 따로 집계합니다.
 
+## ESP-NOW로 표시기와 검색기 나누기
+
+0.42인치 OLED가 있는 C3 한 대와 검색기 한 대를 켜세요. 검색기가 블루투스를 검색하고 표시기가 ESP-NOW로 결과를 받아 보여 줍니다. Windows 검색 결과는 사용하지 않습니다. 같은 묶음으로 빌드한 보드끼리는 공유기 없이 자동으로 연결됩니다.
+
+| 빌드 | 보드와 역할 | 짧게 누르기 | 길게 누르기 |
+| --- | --- | --- | --- |
+| `display` | ESP32-C3 OLED 표시기, SDA GPIO5 / SCL GPIO6 | BOOT으로 요약과 목록 순환 | BOOT 1.2초로 검색기에 재검색 요청 |
+| `mini` | ESP32-C3 Mini 검색기, BLE 일반·확장 광고 6초 | BOOT(GPIO9)으로 재검색 | 동작 없음 |
+| `cam` | AI-Thinker ESP32-CAM 검색기, BLE 6초 후 Classic 약 6.4초 | 선택 버튼(GPIO13과 GND 사이)으로 재검색 | 동작 없음 |
+
+검색기는 전원을 켜면 한 번 검색합니다. 전용 버튼이 없어도 표시기에서 재검색할 수 있습니다. CAM은 일반 ESP32 칩을 사용하며 카메라와 microSD를 사용하지 않습니다. GPIO0은 다운로드 모드 진입에 사용합니다. CAM의 RST는 재부팅 버튼입니다.
+
+- 표시기는 연결 전 `WAIT DETECTOR`를 표시합니다. 먼저 응답한 검색기 한 대를 사용하고, 결과 표시 중 5초간 응답이 없으면 대기 상태로 돌아갑니다. 검색 중에는 BLE와 Classic 검색 시간을 더 기다립니다. 다른 검색기로 바꾸려면 기존 검색기의 전원을 끄세요.
+- 검색을 마친 뒤 표시기를 켜도 마지막 결과를 받습니다. 목록 왼쪽 위의 `MINI` 또는 `CAM`으로 출처를 확인하세요. 새 검색이 끝나면 첫 화면으로 돌아갑니다.
+- 표시기는 [ESP-NOW](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32/api-reference/network/esp_now.html) 채널 6에서 암호화된 유니캐스트로 최대 4개 주소씩 요청합니다. 응답이 없으면 같은 위치를 다시 요청합니다. 한 검색의 목록을 전부 받은 뒤에만 요약을 표시합니다.
+
+## 단독 검색 버전
+
 | 보드 | 단독 검색 방식 | OLED SDA / SCL | BOOT |
 | --- | --- | --- | --- |
 | ESP32-C3, HW-675 계열 | BLE 일반·확장 광고 6초, LE 1M 및 Coded PHY | GPIO5 / GPIO6 | GPIO9 |
@@ -9,7 +27,7 @@
 
 ESP32-C3와 ESP32-S3는 BLE만 지원합니다. 일반 ESP32의 Classic 검색은 주변 기기가 검색 요청에 응답해야 합니다. [Espressif 칩별 지원 표](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-guides/bt-architecture/overview.html)와 [Classic 검색 API](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32/api-reference/bluetooth/esp_gap_bt.html)를 참고하세요. 이 프로젝트에는 C3와 일반 ESP32용 빌드가 있습니다.
 
-## 사용법
+### 단독 검색 조작
 
 | 조작 | 화면 |
 | --- | --- |
@@ -64,7 +82,22 @@ ESP32-C3와 ESP32-S3는 BLE만 지원합니다. 일반 ESP32의 Classic 검색�
 
 데이터 전송용 USB 케이블을 연결하고 아래 예시의 `COM7`을 실제 포트로 바꾸세요. 업로드하면 기존 펌웨어가 교체됩니다.
 
+### 분리형의 통신 설정
+
+두 보드를 **한 작업 폴더에서** 빌드하세요. PowerShell의 `./tools/init-pair.ps1`이 통신 주소와 키를 `src/pair_local.h`에 한 번 생성합니다. 이 값은 펌웨어가 실행되는 동안만 칩의 기본 주소를 대체합니다. Arduino CLI 빌드 스크립트는 이 단계를 자동 실행합니다. PlatformIO 사용 시에는 먼저 직접 실행하세요.
+
+`src/pair_local.h`와 통신 키가 포함된 펌웨어는 공개 저장소에 올리지 마세요. 다른 PC에서 새로 생성한 키로는 기존 표시기에 연결되지 않습니다. 기존 작업 폴더에서 만든 CAM용 통합 이미지를 가져가거나, 원래 설정 파일을 안전하게 복사해서 빌드하세요. 키를 잃어버리면 새 설정으로 두 보드를 모두 다시 올려야 합니다.
+
 ### PlatformIO
+
+```powershell
+./tools/init-pair.ps1
+pio run -e display -t upload --upload-port COM7
+pio run -e mini -t upload --upload-port COM4
+pio run -e cam
+```
+
+단독 검색 버전은 다음과 같이 빌드합니다.
 
 ```powershell
 pio run -e esp32c3
@@ -78,6 +111,18 @@ pio device monitor -p COM7 -b 115200
 
 Arduino CLI를 PATH에 추가하고 [Espressif 보드 패키지](https://espressif.github.io/arduino-esp32/package_esp32_index.json)에서 `esp32:esp32@2.0.17`과 라이브러리 `U8g2@2.36.5`를 설치합니다.
 
+분리형은 표시기와 사용할 검색기에 각각 업로드합니다. 아래 마지막 빌드 명령은 CAM용 파일만 만듭니다.
+
+```powershell
+./tools/build.ps1 -Board display -Upload -Port COM7
+./tools/build.ps1 -Board mini -Upload -Port COM4
+./tools/build.ps1 -Board cam
+```
+
+세 역할을 빌드한 뒤 `./tools/package.ps1`을 실행하면 `.tools/BT-detector-kit.zip`에 보드별 통합 이미지, SHA-256 목록과 [설치 안내](tools/kit-guide.txt)가 들어갑니다. 필요하면 `-Esptool`과 `-BootApp`에 Arduino ESP32 패키지의 esptool 4.5.1 실행 파일과 boot_app0.bin 경로를 지정하세요. 통합 이미지는 [esptool](https://docs.espressif.com/projects/esptool/en/release-v4/esp32/esptool/basic-commands.html)로 시작 주소 `0x0`에 기록합니다. 기존 설정 영역도 덮어쓰므로 먼저 백업하세요. CAM에서 수동으로 [다운로드 모드](https://docs.espressif.com/projects/esptool/en/release-v4/esp32/advanced-topics/boot-mode-selection.html)에 진입할 때는 GPIO0을 GND에 연결하고 RST를 누르세요. 업로드 후 연결을 풀고 RST를 다시 누르세요.
+
+단독 검색용 명령은 다음과 같습니다.
+
 ```powershell
 ./tools/build.ps1
 ./tools/build.ps1 -Upload -Port COM7
@@ -88,7 +133,11 @@ Arduino CLI를 PATH에 추가하고 [Espressif 보드 패키지](https://espress
 
 ## 테스트
 
-시리얼은 선택 사항입니다. `?`는 상태 확인, `n`은 다음 화면, `r`은 보드 재검색입니다. 검색 완료 후 `l`(영문 소문자 L)은 주소별 RSSI, `i`는 주소를 제외한 종류와 분류 코드, `v`는 OLED 화면 버퍼를 출력합니다. 모니터를 닫고 아래 명령으로 검색 완료, 종류별 집계, OLED의 I²C 응답과 화면 버퍼, 주소 중복 여부, RSSI 정렬, 목록 순환을 확인할 수 있습니다.
+시리얼은 선택 사항입니다. Mini와 CAM에서 `?`를 보내면 `queries`는 표시기의 누적 요청 횟수, `delivered=1`은 현재 결과의 마지막 위치까지 표시기가 확인한 상태, `remote`는 표시기가 요청한 재검색 횟수입니다. `state=4`는 검색 완료입니다.
+
+분리형에서 `p`는 통신 진단입니다. 검색기는 표시기로 1바이트를 시험 송신하고 표시기는 두 검색기와의 마지막 송신 상태를 출력합니다. `tx`, `miniTx`, `camTx` 값은 0이면 무선 응답 성공, 1이면 실패, −1이면 아직 송신 결과가 없다는 뜻입니다. 꺼 둔 검색기의 송신 실패는 정상입니다.
+
+OLED 보드에서 `?`는 상태 확인, `n`은 다음 화면, `r`은 재검색입니다. 검색 완료 후 `l`(영문 소문자 L)은 주소별 RSSI, `i`는 주소를 제외한 종류와 분류 코드, `v`는 OLED 화면 버퍼를 출력합니다. 모니터를 닫고 아래 명령으로 검색 완료, 종류별 집계, OLED의 I²C 응답과 화면 버퍼, 주소 중복 여부, RSSI 정렬, 목록 순환을 확인할 수 있습니다.
 
 ```powershell
 ./tools/check.ps1 -Port COM7
@@ -100,6 +149,8 @@ Arduino CLI를 PATH에 추가하고 [Espressif 보드 패키지](https://espress
 ```sh
 c++ -std=c++11 tests/detector_test.cpp -o detector_test
 ./detector_test
+c++ -std=c++11 tests/transfer_test.cpp -o transfer_test
+./transfer_test
 ```
 
 정상 부팅 시에는 BOOT을 누르지 마세요. 포트가 나타나지 않으면 데이터 케이블을 확인하고 BOOT을 누른 채 RST를 한 번 누른 다음 BOOT을 놓아 다운로드 모드로 진입하세요.

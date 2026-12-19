@@ -1,3 +1,4 @@
+#ifndef BTD_DETECTOR
 #include <Arduino.h>
 #include <U8g2lib.h>
 #include <Wire.h>
@@ -41,7 +42,12 @@ void center(int y, const char* text) {
 
 void drawList(const Results& results) {
   char line[20];
+#ifdef BTD_DISPLAY
+  snprintf(line, sizeof(line), page >= 100 ? "%s%u/%u" : "%s %u/%u",
+           scanner::source(), page, results.pages());
+#else
   snprintf(line, sizeof(line), "BT %u/%u", page, results.pages());
+#endif
   oled.setFont(u8g2_font_5x7_tr);
   oled.drawStr(0, 6, line);
   oled.drawStr(57, 6, "dBm");
@@ -143,24 +149,42 @@ void render() {
   const State state = scanner::state();
   oled.clearBuffer();
   oled.setFont(u8g2_font_5x7_tr);
-  if (state == State::Error) {
+  if (state == State::Waiting) {
+    center(7, "ESP-NOW");
+    oled.drawDisc(36, 22, 1);
+    for (unsigned radius : {5u, 9u}) {
+      oled.drawCircle(36, 22, radius, U8G2_DRAW_UPPER_LEFT | U8G2_DRAW_UPPER_RIGHT);
+    }
+    center(37, "WAIT DETECTOR");
+  } else if (state == State::Error) {
+#ifdef BTD_DISPLAY
+    center(15, "LINK / BT ERR");
+#else
     center(15, "BT ERROR");
+#endif
     center(31, "HOLD: RETRY");
   } else if (state == State::ResultsReady) {
     if (page) drawList(results);
     else drawSummary(results);
   } else {
     const bool classic = state == State::Classic;
-    center(6, classic ? "BT CLASSIC" : "BLE SCANNING");
+    center(6, state == State::Receiving ? "RECEIVING" :
+              classic ? "BT CLASSIC" : "BLE SCANNING");
     char total[12];
+#ifdef BTD_DISPLAY
+    snprintf(total, sizeof(total), "%u", scanner::progress());
+#else
     snprintf(total, sizeof(total), "%u%s", results.count, results.overflow ? "+" : "");
+#endif
     oled.setFont(u8g2_font_helvB18_tn);
     center(29, total);
     const uint32_t duration = classic ? kClassicMs : kScanMs;
     const uint32_t ms = state == State::Stopping ? kScanMs :
                         state == State::Starting ? 0 : scanner::elapsed();
-    oled.drawFrame(1, 34, 70, 6);
-    oled.drawBox(3, 36, 66 * std::min(ms, duration) / duration, 2);
+    if (state != State::Receiving) {
+      oled.drawFrame(1, 34, 70, 6);
+      oled.drawBox(3, 36, 66 * std::min(ms, duration) / duration, 2);
+    }
   }
   oled.sendBuffer();
 }
@@ -169,13 +193,20 @@ void printStatus() {
   const Results& r = scanner::results();
   const State state = scanner::state();
   const char* status = state == State::ResultsReady ? "ready" :
+                       state == State::Waiting ? "waiting" :
+                       state == State::Receiving ? "receiving" :
                        state == State::Error ? "error" : "scanning";
   const Summary summary(r);
-  Serial.printf("BLE state=%s count=%u%s page=%u/%u oled=%s added=%d missing=%d classic=%u glasses=%u\n",
+  Serial.printf("BLE state=%s count=%u%s page=%u/%u oled=%s added=%d missing=%d classic=%u glasses=%u source=%s\n",
                 status, r.count, r.overflow ? "+" : "", page, r.pages(),
                 displayReady ? "OK" : "MISSING", r.compared ? int(r.added) : -1,
                 r.compared ? int(r.missing) : -1, summary.classic,
-                summary.counts[unsigned(DeviceType::Glasses)]);
+                summary.counts[unsigned(DeviceType::Glasses)],
+#ifdef BTD_DISPLAY
+                scanner::source());
+#else
+                "LOCAL");
+#endif
 }
 }  // namespace
 
@@ -197,12 +228,23 @@ void loop() {
   if (Serial.available()) {
     const int command = Serial.read();
     if (command == '?') printStatus();
+#ifdef BTD_DISPLAY
+    if (command == 'p') scanner::printLink();
+#endif
     if (command == 'l' || command == 'i') printList(command == 'i');
     if (command == 'v') printScreen();
     if (command == 'n') action = Action::Next;
     if (command == 'r') action = Action::Rescan;
   }
   bool refresh = false;
+#ifdef BTD_DISPLAY
+  static uint32_t revision;
+  if (revision != scanner::revision() || scanner::state() != State::ResultsReady) {
+    page = 0;
+    if (revision != scanner::revision()) refresh = true;
+    revision = scanner::revision();
+  }
+#endif
   if (action == Action::Rescan) {
     page = 0;
     scanner::rescan();
@@ -221,7 +263,8 @@ void loop() {
       now - lastFrame >= kSummaryMs && Summary(scanner::results()).pages() > 1;
   if (state != previous || refresh) printStatus();
   if (displayReady && (refresh || state != previous || rotate ||
-                       ((state == State::Scanning || state == State::Classic) &&
+                       ((state == State::Scanning || state == State::Classic ||
+                         state == State::Receiving) &&
                         now - lastFrame >= 150))) {
     render();
     lastFrame = now;
@@ -229,3 +272,4 @@ void loop() {
   previous = state;
   delay(2);
 }
+#endif

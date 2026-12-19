@@ -1,5 +1,7 @@
 .pio/
 .tools/
+src/pair_local.h
+BT-detector-kit.zip
 .vscode/
 *.bin
 *.elf
