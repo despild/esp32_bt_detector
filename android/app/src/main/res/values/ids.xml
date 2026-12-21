@@ -1,0 +1,14 @@
+<resources>
+    <item type="id" name="action"/>
+    <item type="id" name="mode"/>
+    <item type="id" name="info"/>
+    <item type="id" name="status"/>
+    <item type="id" name="total"/>
+    <item type="id" name="glasses"/>
+    <item type="id" name="summary"/>
+    <item type="id" name="filters"/>
+    <item type="id" name="empty"/>
+    <item type="id" name="list"/>
+    <item type="id" name="progress"/>
+    <item type="id" name="message"/>
+</resources>

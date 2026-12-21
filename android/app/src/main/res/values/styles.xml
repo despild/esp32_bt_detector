@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">블루투스 탐지기</string>
+    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:windowBackground">@color/surface</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:statusBarColor">@color/surface</item>
+        <item name="android:navigationBarColor">#132A40</item>
+        <item name="android:colorAccent">@color/primary</item>
+    </style>
+</resources>

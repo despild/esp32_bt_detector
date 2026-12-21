@@ -1,0 +1,9 @@
+<resources>
+    <color name="surface">#0D151F</color>
+    <color name="ink">#F2F7FF</color>
+    <color name="subtle">#B2C4D5</color>
+    <color name="primary">#9BCBFF</color>
+    <color name="on_primary">#002D58</color>
+    <color name="line">#293A4B</color>
+    <color name="tint">#193451</color>
+</resources>

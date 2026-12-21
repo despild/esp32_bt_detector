@@ -1,5 +1,9 @@
 # ESP32 휴대용 블루투스 탐지기
 
+**Android 8.0 이상**에서는 [서명된 APK](https://github.com/despild/esp32_bt_detector/releases/download/android-v1.0.0/BT-Detector-1.0.0.apk)를 설치해 휴대폰으로 직접 검색할 수 있습니다. [앱 사용법과 빌드](android/README.md) · [ESP32-CAM USB–UART 배선 및 업로드](CAM-UPLOAD.md)
+
+## ESP32 버전
+
 보드에서 직접 수신한 신호로 주변 기기의 주소와 종류를 집계합니다. 전원만 있으면 동작하며 PC, 휴대폰 앱, 페어링이 필요 없습니다. 스마트글래스 탐지 실험을 위해 안경류는 따로 집계합니다.
 
 **[다른 PC에서 이어서 작업하기](HANDOFF.md)** 문서에 실물 테스트 결과와 기존 표시기에 ESP32-CAM을 연결하는 방법을 정리했습니다.
@@ -110,6 +114,15 @@ pio device monitor -p COM7 -b 115200
 일반 ESP32는 `-e esp32`를 사용합니다. 일반 ESP32용 설정은 4 MB 플래시의 `huge_app` 파티션을 사용하며 OTA 슬롯이 없습니다.
 
 ### Arduino CLI와 PowerShell
+
+Windows에서는 Arduino IDE 2에 포함된 CLI도 사용할 수 있습니다. 프로젝트 폴더에서 아래 두 명령을 실행하면 지정된 코어와 라이브러리가 이 프로젝트의 `.tools/arduino`에 설치되고 C3 단독 버전이 빌드됩니다. `local.ps1`은 긴 경로 때문에 컴파일이 실패하지 않도록 실행 중에만 임시 드라이브 문자를 사용합니다. 이후에는 설치 단계를 생략합니다.
+
+```powershell
+./tools/local.ps1 -Setup
+./tools/local.ps1 -Board esp32c3
+```
+
+일반 ESP32는 `-Board esp32`를 사용하세요. 기존 표시기와 함께 쓰는 경우 `-Board cam`을 실행하기 전 [기존 통신 설정 확인](CAM-UPLOAD.md)부터 진행하세요.
 
 Arduino CLI를 PATH에 추가하고 [Espressif 보드 패키지](https://espressif.github.io/arduino-esp32/package_esp32_index.json)에서 `esp32:esp32@2.0.17`과 라이브러리 `U8g2@2.36.5`를 설치합니다.
 

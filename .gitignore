@@ -6,3 +6,15 @@ BT-detector-kit.zip
 *.bin
 *.elf
 *.map
+*.jks
+*.keystore
+*.p12
+*.apk
+*.aab
+android/.gradle/
+android/.idea/
+android/local.properties
+android/**/build/
+android/*.iml
+android/app/*.iml
+android/app/release/
