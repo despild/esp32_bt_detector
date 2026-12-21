@@ -1,6 +1,6 @@
 # ESP32 휴대용 블루투스 탐지기
 
-**Android 8.0 이상**에서는 [서명된 APK](https://github.com/despild/esp32_bt_detector/releases/download/android-v1.0.0/BT-Detector-1.0.0.apk)를 설치해 휴대폰으로 직접 검색할 수 있습니다. [앱 사용법과 빌드](android/README.md) · [ESP32-CAM USB–UART 배선 및 업로드](CAM-UPLOAD.md)
+**Android 8.0 이상**에서는 [서명된 APK](https://github.com/despild/esp32_bt_detector/releases/download/android-v1.0.1/BT-Detector-1.0.1.apk)를 설치해 휴대폰으로 직접 검색할 수 있습니다. 앱은 수신한 BLE 광고와 시스템 검색 응답만 집계합니다. [앱 사용법과 빌드](android/README.md) · [ESP32-CAM USB–UART 배선 및 업로드](CAM-UPLOAD.md)
 
 ## ESP32 버전
 

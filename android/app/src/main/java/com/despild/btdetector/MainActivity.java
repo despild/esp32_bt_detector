@@ -26,8 +26,9 @@ public final class MainActivity extends Activity implements Search.Listener {
     static final class Session {
         boolean classic = true;
         boolean denied;
-        Detector last;
+        Detector last, lastComplete;
         Detector.Type filter;
+        boolean audioOnly;
         String notice = "";
     }
 
@@ -162,7 +163,7 @@ public final class MainActivity extends Activity implements Search.Listener {
     private void selectMode() {
         if (running != null) return;
         new AlertDialog.Builder(this).setTitle("검색 방식")
-                .setSingleChoiceItems(new String[]{"BLE + Classic  ·  약 12초", "BLE만  ·  6초"},
+                .setSingleChoiceItems(new String[]{"BLE + Classic  ·  최대 30초", "BLE만  ·  6초"},
                         session.classic ? 0 : 1, (dialog, item) -> {
                             dialog.dismiss();
                             if (session.classic != (item == 0)) {
@@ -199,9 +200,11 @@ public final class MainActivity extends Activity implements Search.Listener {
         running = null;
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (complete != null) {
-            complete.compare(session.last);
+            complete.compare(session.lastComplete);
+            if (!complete.partial()) session.lastComplete = complete;
             session.last = complete;
             session.filter = null;
+            session.audioOnly = false;
             session.notice = "";
         } else {
             session.notice = failure;

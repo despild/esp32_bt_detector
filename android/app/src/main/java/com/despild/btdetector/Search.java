@@ -28,21 +28,24 @@ final class Search {
         void end(Detector complete, String failure);
     }
 
-    static final int BLE_MS = 6000, CLASSIC_MS = 6400;
+    static final int QUICK_MS = 6000, BLE_MS = 12000, DISCOVERY_LIMIT_MS = 18000;
     private final Handler timer = new Handler(Looper.getMainLooper());
     private final Context context;
     private final BluetoothAdapter adapter;
     private final Listener listener;
     private final Detector current;
+    private final int bleDuration;
     private BluetoothLeScanner scanner;
     private ScanCallback callback;
     private boolean closed, registered, discovering, classicStarted;
     private long started;
+    private long bleStartNanos;
 
     Search(Context context, BluetoothAdapter adapter, boolean includeClassic, Listener listener) {
         this.context = context;
         this.adapter = adapter;
         this.current = new Detector(includeClassic);
+        this.bleDuration = includeClassic ? BLE_MS : QUICK_MS;
         this.listener = listener;
     }
 
@@ -70,9 +73,11 @@ final class Search {
 
     private void startBle(boolean extended) {
         started = SystemClock.elapsedRealtime();
+        bleStartNanos = SystemClock.elapsedRealtimeNanos();
         callback = new ScanCallback() {
             @Override public void onScanResult(int type, ScanResult result) {
                 if (closed || callback != this || result == null || result.getDevice() == null) return;
+                if (result.getTimestampNanos() > 0 && result.getTimestampNanos() < bleStartNanos) return;
                 try {
                     ScanRecord record = result.getScanRecord();
                     current.recordBle(result.getDevice().getAddress(), result.getRssi(),
@@ -101,7 +106,7 @@ final class Search {
             if (extended) settings.setLegacy(false).setPhy(ScanSettings.PHY_LE_ALL_SUPPORTED);
             scanner.startScan(null, settings.build(), callback);
             timer.post(tick);
-            timer.postDelayed(this::afterBle, BLE_MS);
+            timer.postDelayed(this::afterBle, bleDuration);
         } catch (IllegalArgumentException | UnsupportedOperationException e) {
             if (extended) retryLegacy();
             else finish("이 휴대폰에서 BLE 검색을 시작할 수 없습니다.");
@@ -120,7 +125,7 @@ final class Search {
         @Override public void run() {
             if (closed) return;
             long elapsed = SystemClock.elapsedRealtime() - started;
-            int total = BLE_MS + (current.includeClassic ? CLASSIC_MS : 0);
+            int total = bleDuration + (current.includeClassic ? DISCOVERY_LIMIT_MS : 0);
             int percent = (int) Math.min(99, 100 * elapsed / total);
             listener.progress(current, discovering, percent);
             timer.postDelayed(this, 250);
@@ -137,17 +142,16 @@ final class Search {
         try {
             // Never interrupt another app's discovery session.
             if (adapter.isDiscovering() || !adapter.startDiscovery()) {
-                finish("Classic 검색을 시작하지 못했습니다. 잠시 후 다시 검색하거나 BLE만 선택하세요.");
+                partial("시스템 검색을 시작하지 못해 BLE 결과만 표시합니다.");
                 return;
             }
             discovering = true;
             timer.postDelayed(() -> {
                 if (closed) return;
-                if (classicStarted) finish(null);
-                else finish("Classic 검색 응답이 없습니다. BLE만 선택해 다시 검색해 보세요.");
-            }, CLASSIC_MS);
+                partial("시스템 검색 종료를 확인하지 못해 수신한 결과만 표시합니다.");
+            }, DISCOVERY_LIMIT_MS);
         } catch (SecurityException | IllegalStateException e) {
-            finish("Classic 검색 권한과 블루투스 설정을 확인해 주세요.");
+            partial("시스템 검색을 실행할 수 없어 BLE 결과만 표시합니다.");
         }
     }
 
@@ -186,13 +190,25 @@ final class Search {
         // Earlier releases may also return BLE-only devices during classic discovery.
         int transport = intent.getIntExtra("android.bluetooth.device.extra.DISCOVERY_RESULT_TYPE",
                 BluetoothDevice.DEVICE_TYPE_UNKNOWN);
-        if (transport == BluetoothDevice.DEVICE_TYPE_LE ||
-                (transport == BluetoothDevice.DEVICE_TYPE_UNKNOWN &&
-                        device.getType() == BluetoothDevice.DEVICE_TYPE_LE)) return;
+        int appearance = intent.getIntExtra("android.bluetooth.device.extra.LE_APPEARANCE", 0);
         BluetoothClass cls = intent.getParcelableExtra(BluetoothDevice.EXTRA_CLASS);
-        current.recordClassic(device.getAddress(),
-                intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, (short) Detector.NO_RSSI),
-                cls == null ? 0 : cls.getDeviceClass(), intent.getStringExtra(BluetoothDevice.EXTRA_NAME));
+        int cod = cls == null ? 0 : cls.getDeviceClass();
+        boolean le = transport == BluetoothDevice.DEVICE_TYPE_LE || transport == BluetoothDevice.DEVICE_TYPE_DUAL;
+        boolean classic = transport == BluetoothDevice.DEVICE_TYPE_CLASSIC || transport == BluetoothDevice.DEVICE_TYPE_DUAL;
+        if (transport == BluetoothDevice.DEVICE_TYPE_UNKNOWN) {
+            // Old releases don't identify the response transport. Keep the observation
+            // without consulting the bond list, device cache or connection state.
+            le = appearance > 0 && appearance <= 0xffff;
+            classic = !le && cod != 0 && cod != BluetoothClass.Device.Major.UNCATEGORIZED;
+        }
+        current.recordDiscovery(device.getAddress(), intent.getShortExtra(BluetoothDevice.EXTRA_RSSI,
+                (short) Detector.NO_RSSI), cod, intent.getStringExtra(BluetoothDevice.EXTRA_NAME),
+                le, classic, appearance);
+    }
+
+    private void partial(String reason) {
+        current.partialReason = reason;
+        finish(null);
     }
 
     private void stopBle() {

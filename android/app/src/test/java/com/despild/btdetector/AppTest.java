@@ -67,7 +67,7 @@ public class AppTest {
         a.findViewById(R.id.action).performClick();
         assertEquals("검색 중단", a.findViewById(R.id.action).getContentDescription());
         controller.pause().stop();
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(14));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(31));
         assertEquals("1", ((TextView) a.findViewById(R.id.total)).getText().toString());
     }
 
@@ -95,7 +95,9 @@ public class AppTest {
         ScanRecord packet = org.robolectric.util.ReflectionHelpers.callStaticMethod(
                 ScanRecord.class, "parseFromBytes",
                 org.robolectric.util.ReflectionHelpers.ClassParameter.from(byte[].class, raw));
-        callback.onScanResult(1, new ScanResult(device, packet, -42, 1));
+        long now = android.os.SystemClock.elapsedRealtimeNanos();
+        callback.onScanResult(1, new ScanResult(device, packet, -22, now - 1));
+        callback.onScanResult(1, new ScanResult(device, packet, -42, now));
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(5999));
         assertNull(result[0]);
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1));
@@ -120,8 +122,11 @@ public class AppTest {
             }
         });
         search.start();
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(6));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(Search.BLE_MS));
         assertTrue(bt.isDiscovering());
+        c.sendBroadcast(new Intent(BluetoothAdapter.ACTION_DISCOVERY_STARTED));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(11));
+        assertNull(result[0]);
         BluetoothDevice device = bt.getRemoteDevice("02:00:00:00:00:AB");
         android.bluetooth.BluetoothClass cls = org.robolectric.util.ReflectionHelpers
                 .callConstructor(android.bluetooth.BluetoothClass.class,
@@ -130,9 +135,68 @@ public class AppTest {
                 .putExtra(BluetoothDevice.EXTRA_DEVICE, device)
                 .putExtra(BluetoothDevice.EXTRA_CLASS, cls)
                 .putExtra(BluetoothDevice.EXTRA_RSSI, (short) -48));
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(6400));
+        c.sendBroadcast(new Intent(BluetoothDevice.ACTION_FOUND)
+                .putExtra(BluetoothDevice.EXTRA_DEVICE, bt.getRemoteDevice("02:00:00:00:00:AC"))
+                .putExtra("android.bluetooth.device.extra.DISCOVERY_RESULT_TYPE", BluetoothDevice.DEVICE_TYPE_LE)
+                .putExtra("android.bluetooth.device.extra.LE_APPEARANCE", 0x00c2)
+                .putExtra(BluetoothDevice.EXTRA_RSSI, (short) -65));
+        c.sendBroadcast(new Intent(BluetoothDevice.ACTION_FOUND)
+                .putExtra(BluetoothDevice.EXTRA_DEVICE, bt.getRemoteDevice("02:00:00:00:00:AD"))
+                .putExtra("android.bluetooth.device.extra.DISCOVERY_RESULT_TYPE", BluetoothDevice.DEVICE_TYPE_LE)
+                .putExtra("android.bluetooth.device.extra.LE_APPEARANCE", 0x0946));
+        bt.cancelDiscovery();
+        c.sendBroadcast(new Intent(BluetoothAdapter.ACTION_DISCOVERY_FINISHED));
+        shadowOf(Looper.getMainLooper()).idle();
         assertFalse(bt.isDiscovering());
+        assertFalse(result[0].partial());
+        assertEquals(3, result[0].size());
+        assertEquals("BLE", result[0].sorted(Detector.Type.WATCH).get(0).source());
+        assertEquals(1, result[0].sorted(Detector.Type.EARBUD).size());
         assertEquals(-48, result[0].sorted(Detector.Type.GLASSES).get(0).rssi);
+    }
+
+    @Test public void noPacketsMeansNoDevicesEvenWithConnectedAudio() {
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(
+                Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT);
+        BluetoothAdapter bt = BluetoothAdapter.getDefaultAdapter();
+        shadowOf(bt).setEnabled(true);
+        var buds = bt.getRemoteDevice("52:11:22:33:44:55");
+        shadowOf(bt).setBondedDevices(java.util.Collections.singleton(buds));
+        var audio = org.robolectric.shadow.api.Shadow.newInstanceOf(android.bluetooth.BluetoothA2dp.class);
+        shadowOf(audio).addDevice(buds, android.bluetooth.BluetoothProfile.STATE_CONNECTED);
+        shadowOf(bt).setProfileProxy(android.bluetooth.BluetoothProfile.A2DP, audio);
+        var controller = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity a = controller.get();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(Search.BLE_MS));
+        a.sendBroadcast(new Intent(BluetoothAdapter.ACTION_DISCOVERY_STARTED));
+        a.sendBroadcast(new Intent(BluetoothAdapter.ACTION_DISCOVERY_FINISHED));
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals("검색 완료", ((TextView) a.findViewById(R.id.status)).getText().toString());
+        assertEquals("0", ((TextView) a.findViewById(R.id.total)).getText().toString());
+        assertEquals(1, ((ListView) a.findViewById(R.id.list)).getCount());
+        controller.pause().stop().destroy();
+    }
+
+    @Test public void discoveryTimeoutShowsBleSignalsWithoutReplacingBaseline() {
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(
+                Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT);
+        BluetoothAdapter bt = BluetoothAdapter.getDefaultAdapter();
+        shadowOf(bt).setEnabled(true);
+        var controller = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity a = controller.get();
+        MainActivity.Session session = (MainActivity.Session) a.onRetainNonConfigurationInstance();
+        session.lastComplete = new Detector(true);
+        session.lastComplete.recordClassic("A", -33, 0x714, null);
+        var callback = shadowOf(bt.getBluetoothLeScanner()).getScanCallbacks().iterator().next();
+        callback.onScanResult(1, new ScanResult(bt.getRemoteDevice("52:11:22:33:44:55"), null, -72,
+                android.os.SystemClock.elapsedRealtimeNanos()));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(31));
+        assertFalse(bt.isDiscovering());
+        assertTrue(session.last.partial());
+        assertFalse(session.last.compared);
+        assertEquals(-72, session.last.sorted(null).get(0).rssi);
+        assertEquals("A", session.lastComplete.sorted(null).get(0).address);
+        controller.pause().stop().destroy();
     }
 
     @Test @Config(sdk = 34, qualifiers = "ko-rKR-w320dp-h640dp-night-xhdpi")
@@ -164,13 +228,21 @@ public class AppTest {
         d.recordBle("02:00:00:00:00:02", -58, new byte[]{3,25,65,9}, false);
         d.recordBle("02:00:00:00:00:03", -69, null, false);
         d.recordClassic("02:00:00:00:00:04", -82, 0x418, "헤드폰");
+        d.recordBle("02:00:00:00:00:05", -79, new byte[]{3, 25, (byte)0xc2, 0}, false);
         d.compare(new Detector(true));
         ui.idle(session, "다시 검색", "");
         draw(ui.root, "results", 720, 1512);
         ListView list = a.findViewById(R.id.list);
-        assertEquals(5, list.getCount());
+        assertEquals(6, list.getCount());
         LinearLayout chips = (LinearLayout) ((android.widget.HorizontalScrollView)
                 a.findViewById(R.id.filters)).getChildAt(0);
+        chips.getChildAt(3).performClick();
+        assertTrue(session.audioOnly);
+        assertEquals(3, list.getCount());
+        chips.getChildAt(2).performClick();
+        assertFalse(session.audioOnly);
+        assertEquals(Detector.Type.WATCH, session.filter);
+        assertEquals(2, list.getCount());
         chips.getChildAt(1).performClick();
         assertEquals(Detector.Type.GLASSES, session.filter);
         assertEquals(2, list.getCount());

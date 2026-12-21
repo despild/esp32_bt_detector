@@ -36,6 +36,7 @@ import static com.despild.btdetector.Detector.Type;
 
 /** One scrollable results surface with a persistent, thumb-accessible primary action. */
 final class DetectorView {
+    private static final Object ALL_AUDIO = new Object();
     private static final int PANEL = 0xff112f4c, WHITE = 0xffffffff;
     private static final int MINT = 0xff77efdc, SOFT = 0xffc5d9ec;
     final LinearLayout root;
@@ -119,7 +120,7 @@ final class DetectorView {
         panel.addView(top);
 
         LinearLayout values = row();
-        total = count(values, "전체 주소", R.id.total, WHITE);
+        total = count(values, "수신 주소", R.id.total, WHITE);
         ImageView marker = new ImageView(activity);
         marker.setImageResource(R.drawable.ic_glasses);
         marker.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -198,13 +199,17 @@ final class DetectorView {
         Detector last = session.last;
         setMode(session.classic, true);
         setAction(buttonText, false);
-        message.setText(hint);
-        message.setVisibility(hint.isEmpty() ? View.GONE : View.VISIBLE);
-        status.setText(last == null ? "검색 대기" : hint.isEmpty() ? "검색 완료" : "직전 결과");
+        boolean partial = last != null && last.partial();
+        String note = hint.isEmpty() && partial ? last.partialReason : hint;
+        message.setText(note);
+        message.setVisibility(note.isEmpty() ? View.GONE : View.VISIBLE);
+        status.setText(last == null ? "검색 대기" : partial ? "부분 결과" : hint.isEmpty() ? "검색 완료" : "직전 결과");
         progress.setProgress(last == null ? 0 : 100);
         displayTotals(last);
         if (last == null) {
-            comparison.setText(session.classic ? "BLE 6초  ·  Classic 약 6.4초" : "BLE 6초");
+            comparison.setText(session.classic ? "BLE 12초  ·  시스템 검색 최대 18초" : "BLE 6초");
+        } else if (partial) {
+            comparison.setText("부분 결과는 이전 검색과 비교하지 않습니다.");
         } else if (last.overflow) {
             comparison.setText("256개 초과로 이번과 다음 검색은 비교를 생략합니다.");
         } else if (last.compared) {
@@ -217,14 +222,18 @@ final class DetectorView {
         if (last != null) {
             int[] totals = last.counts();
             addFilter(session, null, last.size());
+            addFilter(session, Type.GLASSES, totals[Type.GLASSES.ordinal()]);
+            addFilter(session, Type.WATCH, totals[Type.WATCH.ordinal()]);
+            addFilter(session, ALL_AUDIO, audioTotal(totals));
             for (Type type : Type.values()) {
+                if (type == Type.GLASSES || type == Type.WATCH) continue;
                 int n = totals[type.ordinal()];
-                if (n > 0 || type == Type.GLASSES || type == Type.EARBUD || type == Type.MONITOR)
+                if (n > 0 || type == Type.EARBUD || type == Type.MONITOR)
                     addFilter(session, type, n);
             }
         }
         displayList(session);
-        if (session.filter == null) rail.scrollTo(0, 0);
+        if (!session.audioOnly && session.filter == null) rail.scrollTo(0, 0);
         list.setSelection(0);
     }
 
@@ -240,16 +249,26 @@ final class DetectorView {
         rail.setVisibility(View.GONE);
         heading.setVisibility(View.GONE);
         empty.setVisibility(View.VISIBLE);
-        empty.setText("검색이 끝나면 신호가 강한 순서로\n기기 목록이 표시됩니다.");
+        empty.setText("이번 검색에서 받은 신호만 집계합니다.");
         devices = Collections.emptyList();
         rows.notifyDataSetChanged();
         list.setSelection(0);
     }
 
     void progress(Detector current, boolean classic, int percent) {
-        if (classic && !"Classic 검색 중".contentEquals(status.getText())) status.setText("Classic 검색 중");
+        if (classic && !"시스템 검색 중".contentEquals(status.getText())) status.setText("시스템 검색 중");
         displayTotals(current);
+        int[] counts = current.counts();
+        String live = "시계  " + counts[Type.WATCH.ordinal()] + "     오디오 전체  " + audioTotal(counts)
+                + "     미분류  " + counts[Type.UNKNOWN.ordinal()];
+        if (!live.contentEquals(empty.getText())) empty.setText(live);
         progress.setProgress(percent, true);
+    }
+
+    private static int audioTotal(int[] counts) {
+        int sum = 0;
+        for (Type type : Type.values()) if (type.isAudio()) sum += counts[type.ordinal()];
+        return sum;
     }
 
     private void displayTotals(Detector d) {
@@ -292,43 +311,51 @@ final class DetectorView {
         action.setContentDescription(text);
     }
 
-    private void addFilter(MainActivity.Session session, Type type, int count) {
-        TextView chip = label((type == null ? "전체" : type.label) + "  " + count, 14, ink, true);
+    private void addFilter(MainActivity.Session session, Object filter, int count) {
+        String caption = filter == ALL_AUDIO ? "오디오 전체" : filter == null ? "전체" : ((Type) filter).label;
+        TextView chip = label(caption + " " + count, 14, ink, true);
         chip.setMinHeight(dp(48));
-        pad(chip, 14, 0, 14, 0);
+        pad(chip, 9, 0, 9, 0);
         chip.setGravity(Gravity.CENTER);
         chip.setOnClickListener(v -> {
-            session.filter = type;
+            session.audioOnly = filter == ALL_AUDIO;
+            session.filter = session.audioOnly ? null : (Type) filter;
             displayList(session);
         });
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT);
         params.setMarginEnd(dp(8));
-        chip.setTag(type);
+        chip.setTag(filter);
         filters.addView(chip, params);
     }
 
     private void displayList(MainActivity.Session session) {
         for (int i = 0; i < filters.getChildCount(); i++) {
             TextView chip = (TextView) filters.getChildAt(i);
-            boolean selected = chip.getTag() == session.filter;
+            boolean selected = chip.getTag() == (session.audioOnly ? ALL_AUDIO : session.filter);
             chip.setSelected(selected);
             chip.setTextColor(selected ? onPrimary : ink);
             chip.setBackground(button(selected ? primary : tint, 14));
         }
         Detector d = session.last;
-        devices = d == null ? Collections.emptyList() : d.sorted(session.filter);
+        devices = d == null ? Collections.emptyList() : d.sorted(session.filter, session.audioOnly);
         rows.notifyDataSetChanged();
         heading.setVisibility(devices.isEmpty() ? View.GONE : View.VISIBLE);
         heading.setText("기기 목록  " + devices.size() + "    ·    신호 강한 순");
         empty.setVisibility(devices.isEmpty() ? View.VISIBLE : View.GONE);
         if (d == null) {
-            empty.setText("페어링 없이 주변 블루투스 신호를 찾습니다.\n검색 결과는 앱에서만 볼 수 있습니다.");
+            empty.setText("주변 기기가 보내는 BLE 광고와 검색 응답만 집계합니다.\n연결 목록은 사용하지 않습니다.");
+        } else if (session.audioOnly) {
+            empty.setText("오디오 분류 코드나 LE Audio 서비스가 확인되지 않았습니다.\n연결 중인 이어폰은 검색에 응답하지 않을 수 있습니다.");
+        } else if (session.filter == Type.EARBUD) {
+            empty.setText("이어폰 분류 코드를 받지 못했습니다.\n헤드셋이나 헤드폰으로 표시될 수 있어 ‘오디오 전체’도 확인하세요.");
+        } else if (session.filter == Type.WATCH) {
+            empty.setText("시계 분류 코드를 받지 못했습니다.\n워치가 신호를 보내도 종류가 표시되지 않으면 미분류로 남습니다.");
         } else if (session.filter == Type.GLASSES) {
             empty.setText("안경류 코드를 보낸 기기가 없습니다.\n코드를 보내지 않는 안경은 구분할 수 없습니다.");
         } else if (session.filter != null) {
             empty.setText("이 종류로 분류된 기기가 없습니다.");
         } else {
-            empty.setText("수신한 신호가 없습니다.\n대상 기기를 검색 가능 상태로 바꿔 보세요.");
+            empty.setText("이번 검색에서 수신한 신호가 없습니다.\n기기가 있어도 광고나 검색 응답이 없으면 표시되지 않습니다.");
         }
     }
 
@@ -404,6 +431,7 @@ final class DetectorView {
                 + "\n최대 RSSI    " + d.signal() + "\n수신 횟수    " + d.reports
                 + "\n제조사    " + d.companyLabel()
                 + "\nBLE Appearance    " + hex(d.appearance)
+                + (d.audioService ? "\nLE Audio 서비스 광고 수신" : "")
                 + "\nClassic 기기 클래스    " + hex(d.cod);
         if (d.type() == Type.GLASSES)
             text += "\n\n안경류 코드만 확인했습니다. 카메라나 녹화 여부는 알 수 없습니다.";
@@ -415,7 +443,9 @@ final class DetectorView {
     }
 
     private void explain() {
-        dialog("검색 결과 읽기", "안경류는 BLE Appearance 0x01C0~0x01FF 또는 Classic 대분류 7·소분류 5를 보낸 주소입니다. 스마트 기능이나 카메라, 녹화 여부는 알 수 없습니다.\n\n"
+        dialog("검색 결과 읽기", "이번 검색에서 받은 BLE 광고와 시스템 검색 응답만 표시합니다. 다른 휴대폰과의 연결이나 착용·사용 여부는 알 수 없습니다.\n\n"
+                + "안경류는 BLE Appearance 0x01C0~0x01FF 또는 Classic 대분류 7·소분류 5를 보낸 주소입니다. 스마트 기능이나 카메라, 녹화 여부는 알 수 없습니다.\n\n"
+                + "오디오 전체는 이어폰, 헤드셋, 헤드폰, 스피커, 기타 오디오를 합친 필터입니다. LE Audio 서비스만 확인되면 기타 오디오로 표시합니다.\n\n"
                 + "주소가 바뀌면 같은 기기도 여러 개로 보일 수 있습니다. 새 주소와 사라진 주소는 같은 방식으로 완료한 직전 검색과 비교합니다.\n\n"
                 + "RSSI는 수신한 가장 강한 신호입니다. −45 dBm이 −80 dBm보다 강합니다. 거리로 환산할 수 없습니다.\n\n"
                 + "검색은 이 화면에서만 실행합니다. 결과는 메모리에만 두며 네트워크로 전송하지 않습니다.");

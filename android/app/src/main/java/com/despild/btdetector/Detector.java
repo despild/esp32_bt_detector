@@ -23,12 +23,18 @@ final class Detector {
         final String label;
         Type(String label) { this.label = label; }
 
-        // Keep this order and precedence aligned with src/device_type.h.
+        boolean isAudio() {
+            return this == EARBUD || this == HEADSET || this == HEADPHONES
+                    || this == SPEAKER || this == AUDIO;
+        }
+
+        // Firmware categories plus the assigned left/right earbud values.
         static Type classify(int appearance, int cod) {
             int major = (cod >> 8) & 31, minor = (cod >> 2) & 63;
             if ((appearance >> 6) == 7 || (major == 7 && minor == 5)) return GLASSES;
             switch (appearance) {
-                case 0x0941: return EARBUD;
+                case 0x0941: case 0x0945: case 0x0946: return EARBUD;
+                case 0x00c0: case 0x00c1: case 0x00c2: return WATCH;
                 case 0x0942: return HEADSET;
                 case 0x0943: return HEADPHONES;
                 case 0x0841: return SPEAKER;
@@ -77,13 +83,16 @@ final class Detector {
     static final class Device {
         final String address;
         int rssi = NO_RSSI, appearance, cod, reports, company = 0xffff;
-        boolean ble, classic, extended, isNew;
+        boolean ble, classic, extended, isNew, audioService;
         private boolean completeName;
         String name = "";
 
         Device(String address) { this.address = address; }
 
-        Type type() { return Type.classify(appearance, cod); }
+        Type type() {
+            Type type = Type.classify(appearance, cod);
+            return type == Type.UNKNOWN && audioService ? Type.AUDIO : type;
+        }
 
         int bars() {
             if (rssi == NO_RSSI) return 0;
@@ -93,7 +102,7 @@ final class Detector {
         String signal() { return rssi == NO_RSSI ? "—" : rssi + " dBm"; }
 
         String source() {
-            if (!ble) return "Classic";
+            if (!ble) return classic ? "Classic" : "시스템 검색";
             String le = extended ? "확장 BLE" : "BLE";
             return classic ? le + " + Classic" : le;
         }
@@ -130,7 +139,15 @@ final class Detector {
                 if (kind == 0xff && len >= 3) {
                     company = word(bytes, i + 1);
                 } else if (kind == 0x19 && len == 3) {
-                    appearance = word(bytes, i + 1);
+                    int value = word(bytes, i + 1);
+                    if (value != 0) appearance = value;
+                } else if ((kind == 2 || kind == 3) && (len - 1) % 2 == 0) {
+                    // Partial/complete lists of 16-bit service UUIDs.
+                    for (int j = i + 1; j < i + len; j += 2)
+                        audioService |= isAudioService(word(bytes, j));
+                } else if (kind == 0x16 && len >= 3) {
+                    // Only the first word of Service Data is a UUID.
+                    audioService |= isAudioService(word(bytes, i + 1));
                 } else if ((kind == 8 || kind == 9) && len > 1 && !completeName) {
                     setName(new String(bytes, i + 1, len - 1, StandardCharsets.UTF_8), kind == 9);
                 }
@@ -141,11 +158,17 @@ final class Detector {
         private static int word(byte[] bytes, int i) {
             return (bytes[i] & 255) | ((bytes[i + 1] & 255) << 8);
         }
+
+        private static boolean isAudioService(int uuid) {
+            // Bluetooth SIG ASCS, PACS, CAS. None proves a specific product or active playback.
+            return uuid == 0x184e || uuid == 0x1850 || uuid == 0x1853;
+        }
     }
 
     final boolean includeClassic;
     private final Map<String, Device> devices = new HashMap<>();
     boolean overflow, compared;
+    String partialReason = "";
     int added, missing;
 
     Detector(boolean includeClassic) { this.includeClassic = includeClassic; }
@@ -176,12 +199,21 @@ final class Detector {
     }
 
     void recordClassic(String address, int rssi, int cod, String name) {
+        recordDiscovery(address, rssi, cod, name, false, true, 0);
+    }
+
+    void recordDiscovery(String address, int rssi, int cod, String name,
+                         boolean ble, boolean classic, int appearance) {
         Device d = upsert(address, rssi);
         if (d == null) return;
-        d.classic = true;
-        if (cod != 0) d.cod = cod;
+        d.ble |= ble;
+        d.classic |= classic;
+        if (classic && cod != 0) d.cod = cod;
+        if (ble && appearance > 0 && appearance <= 0xffff) d.appearance = appearance;
         d.setName(name, true);
     }
+
+    boolean partial() { return !partialReason.isEmpty(); }
 
     int size() { return devices.size(); }
 
@@ -192,9 +224,13 @@ final class Detector {
     }
 
     List<Device> sorted(Type filter) {
+        return sorted(filter, false);
+    }
+
+    List<Device> sorted(Type filter, boolean audioOnly) {
         List<Device> result = new ArrayList<>();
         for (Device d : devices.values()) {
-            if (filter == null || d.type() == filter) result.add(d);
+            if (audioOnly ? d.type().isAudio() : filter == null || d.type() == filter) result.add(d);
         }
         result.sort(Comparator.comparingInt((Device d) -> d.rssi).reversed()
                 .thenComparing(d -> d.address));
@@ -203,7 +239,7 @@ final class Detector {
 
     void compare(Detector previous) {
         compared = previous != null && previous.includeClassic == includeClassic
-                && !overflow && !previous.overflow;
+                && !overflow && !previous.overflow && !partial() && !previous.partial();
         missing = compared ? previous.size() : 0;
         added = 0;
         for (Device d : devices.values()) {

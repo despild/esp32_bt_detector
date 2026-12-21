@@ -6,6 +6,35 @@ import static org.junit.Assert.*;
 import static com.despild.btdetector.Detector.Type.*;
 
 public class DetectorTest {
+    @Test public void classifyOnlyFromPublicRadioFields() {
+        Detector d = new Detector(true);
+        d.recordBle("a", -78, new byte[]{3, 25, 0x45, 9}, false);
+        d.recordBle("b", -72, new byte[]{3, 25, 0x46, 9}, true);
+        d.recordBle("c", -61, new byte[]{5, 3, 0x0f, 0x18, 0x4e, 0x18}, false);
+        d.recordBle("d", -62, new byte[]{5, 0x16, 0x50, 0x18, 0, 0}, false);
+        d.recordBle("e", -63, new byte[]{3, 2, 0x53, 0x18, 3, 25, (byte)0xc2, 0}, false);
+        d.recordBle("f", -40, new byte[]{5, 0x16, 0x0f, 0x18, 0x53, 0x18}, false);
+        d.recordBle("g", -20, new byte[]{3, -1, (byte)0x8e, 5}, false);
+        d.recordBle("h", -20, new byte[]{4, 3, 0x50, 0x18, 0}, false);
+        assertEquals(2, d.sorted(EARBUD).size());
+        assertEquals(2, d.sorted(AUDIO).size());
+        assertEquals(1, d.sorted(WATCH).size());
+        assertEquals(4, d.sorted(null, true).size());
+        assertEquals(3, d.sorted(UNKNOWN).size());
+        assertEquals(0, d.sorted(GLASSES).size());
+    }
+
+    @Test public void discoveryMergesWithoutDroppingEarlierSignals() {
+        Detector d = new Detector(true);
+        d.recordBle("a", -43, new byte[]{3, 25, (byte)0xc0, 1}, true);
+        d.recordDiscovery("A", -81, 0x418, null, true, true, 0);
+        d.recordBle("a", -74, new byte[]{3, 25, 0, 0}, false);
+        assertEquals(1, d.size());
+        Detector.Device item = d.sorted(GLASSES).get(0);
+        assertEquals(-43, item.rssi);
+        assertEquals(3, item.reports);
+        assertEquals("확장 BLE + Classic", item.source());
+    }
     @Test public void classificationMatchesFirmware() {
         int[] appearances = {0x1c0,0x941,0xa02,0x942,0x943,0x841,0xa01,0x140,
                 0x40,0x80,0xc0,0x3c1,0x3c2,0x3c3,0,0x940,0x540,0x200,0x180,0};
